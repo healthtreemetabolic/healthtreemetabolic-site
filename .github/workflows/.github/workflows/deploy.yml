@@ -1,0 +1,56 @@
+name: Build and publish Health Tree
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rollback:
+        description: Restore the verified pre-rendering rollback version
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out source or rollback
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.rollback && '3952b3048afd8c8fef59d7c02e5bf5f564ba1a6a' || github.sha }}
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Set up Node
+        if: ${{ !inputs.rollback }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build HTML and sitemap from source
+        if: ${{ !inputs.rollback }}
+        run: |
+          mkdir -p build-source
+          unzip -q site-source.zip -d build-source
+          cd build-source
+          npm ci
+          npm run build
+      - name: Prepare rollback output
+        if: ${{ inputs.rollback }}
+        run: |
+          mkdir -p build-source/preview
+          cp index.html bmi.html robots.txt sitemap.xml favicon.png apple-touch-icon.png og.png CNAME build-source/preview/
+      - name: Upload complete generated site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build-source/preview
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
