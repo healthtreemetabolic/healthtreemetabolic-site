@@ -74,7 +74,7 @@ jobs:
           entries=$(unzip -Z1 "$pkg")
           for f in package.json package-lock.json build-static.mjs validate-static.mjs schema-registry.mjs pages.json; do
             if ! printf '%s\n' "$entries" | grep -qx "$f"; then
-              echo "::error::Package 'pkg' is missing required entry '$f'""
+              echo "::error::Package '$pkg' is missing required entry '$f'"
               exit 1
             fi
           done
