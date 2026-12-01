@@ -9,6 +9,11 @@ on:
         required: false
         default: false
         type: boolean
+      package:
+        description: 'Optional: deploy a specific package, e.g. site-source-20261201-1545.zip (must exist at repository root)'
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
   pages: write
@@ -34,11 +39,54 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Select source package
+        if: ${{ !inputs.rollback }}
+        id: select
+        env:
+          REQUESTED_PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          if [ -n "$REQUESTED_PACKAGE" ]; then
+            if [ "$REQUESTED_PACKAGE" != "site-source.zip" ] && ! [[ "$REQUESTED_PACKAGE" =~ ^site-source-[0-9]{8}-[0-9]{4}\.zip$ ]]; then
+              echo "::error::Requested package '$REQUESTED_PACKAGE' does not match site-source-YYYYMMDD-HHMM.zip"
+              exit 1
+            fi
+            if [ ! -f "$REQUESTED_PACKAGE" ]; then
+              echo "::error::Requested package '$REQUESTED_PACKAGE' not found at repository root"
+              exit 1
+            fi
+            pkg="$REQUESTED_PACKAGE"
+          else
+            pkg=$(ls site-source-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9].zip 2>/dev/null | sort | tail -n 1 || true)
+            if [ -z "${pkg:-}" ]; then
+              if [ ! -f site-source.zip ]; then
+                echo "::error::No versioned source package and no site-source.zip at repository root"
+                exit 1
+              fi
+              pkg=site-source.zip
+            fi
+          fi
+          echo "Selected package: $pkg"
+          if ! unzip -t "$pkg" > /dev/null; then
+            echo "::error::Package '$pkg' is incomplete or corrupt"
+            exit 1
+          fi
+          entries=$(unzip -Z1 "$pkg")
+          for f in package.json package-lock.json build-static.mjs validate-static.mjs schema-registry.mjs pages.json; do
+            if ! printf '%s\n' "$entries" | grep -qx "$f"; then
+              echo "::error::Package 'pkg' is missing required entry '$f'""
+              exit 1
+            fi
+          done
+          echo "package=$pkg" >> "$GITHUB_OUTPUT"
       - name: Build HTML and sitemap from source
         if: ${{ !inputs.rollback }}
+        env:
+          SOURCE_PACKAGE: ${{ steps.select.outputs.package }}
         run: |
+          set -euo pipefail
           mkdir -p build-source
-          unzip -q site-source.zip -d build-source
+          unzip -q "$SOURCE_PACKAGE" -d build-source
           cd build-source
           npm ci
           npm run build
