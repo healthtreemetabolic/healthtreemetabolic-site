@@ -39,6 +39,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Normalize web-upload package prefixes
+        if: ${{ !inputs.rollback }}
+        run: |
+          for f in [0-9]*-site-source-*.zip; do
+            [ -e "$f" ] || continue
+            mv -vn "$f" "${f#[0-9]*-}"
+          done
       - name: Select source package
         if: ${{ !inputs.rollback }}
         id: select
