@@ -86,6 +86,28 @@ jobs:
             fi
           done
           echo "package=$pkg" >> "$GITHUB_OUTPUT"
+      - name: "Fail-safe: verify package checksum sidecar"
+        if: ${{ !inputs.rollback }}
+        env:
+          SOURCE_PACKAGE: ${{ steps.select.outputs.package }}
+        run: |
+          set -euo pipefail
+          # If <package>.sha256 exists at the repository root, the selected
+          # package's SHA-256 must match it exactly (first field of sha256sum
+          # output or a bare hex digest). Added after the 6 December 2026
+          # incident so a corrupt, truncated or mismatched package can never
+          # reach the build, let alone production.
+          if [ -f "$SOURCE_PACKAGE.sha256" ]; then
+            expected=$(awk '{print $1}' "$SOURCE_PACKAGE.sha256" | tr -d '[:space:]')
+            actual=$(sha256sum "$SOURCE_PACKAGE" | awk '{print $1}')
+            if [ "$expected" != "$actual" ]; then
+              echo "::error::Package '$SOURCE_PACKAGE' SHA-256 mismatch: sidecar expects $expected but the file hashes to $actual. Refusing to deploy."
+              exit 1
+            fi
+            echo "Checksum sidecar verified: $actual"
+          else
+            echo "No checksum sidecar for $SOURCE_PACKAGE; integrity checks already applied."
+          fi
       - name: Build HTML and sitemap from source
         if: ${{ !inputs.rollback }}
         env:
@@ -97,6 +119,32 @@ jobs:
           cd build-source
           npm ci
           npm run build
+      - name: "Fail-safe: candidate must not remove live pages"
+        if: ${{ !inputs.rollback && github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          # Page-removal guard (6 December 2026 incident): on automatic push
+          # runs the candidate must cover every URL currently live in
+          # production, so an older or smaller package can never silently
+          # replace a working production release. Deliberate operator actions
+          # (workflow_dispatch with an explicit package, or rollback) bypass
+          # this guard by design.
+          if ! live=$(curl -fsSL --max-time 30 https://healthtreemetabolic.in/sitemap.xml); then
+            echo "::error::Page-removal guard could not fetch the live sitemap; failing closed. Use workflow_dispatch with an explicit package to deploy deliberately."
+            exit 1
+          fi
+          missing=0
+          for loc in $(printf '%s' "$live" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g'); do
+            if ! grep -qF "<loc>$loc</loc>" build-source/preview/sitemap.xml; then
+              echo "::error::Candidate would remove live URL: $loc"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Refusing to replace a working production release with a smaller page set. Use workflow_dispatch with an explicit package if this removal is deliberate."
+            exit 1
+          fi
+          echo "Page-removal guard passed: candidate covers every currently live URL"
       - name: Prepare rollback output
         if: ${{ inputs.rollback }}
         run: |
